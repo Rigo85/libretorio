@@ -1,6 +1,7 @@
 import {afterAll, beforeAll, expect, test} from '@jest/globals';
 import {createServer, IncomingHttpHeaders, Server} from 'http';
 import {AddressInfo} from 'net';
+import {runInNewContext} from 'vm';
 
 const redirects = require('follow-redirects').http;
 let source: Server, destination: Server, sourcePort: number;
@@ -53,5 +54,15 @@ test('treats custom sensitive header names as literals rather than regex pattern
   const received = await redirectedHeaders({'X-Secret^': 'fixture', 'X-Public': 'kept'}, ['X-Secret^']);
   expect(receivedAtSource['x-secret^']).toBe('fixture');
   expect(received['x-secret^']).toBeUndefined();
+  expect(received['x-public']).toBe('kept');
+});
+
+test('preserves sensitive-header protection for arrays from another JavaScript realm', async () => {
+  const sensitive = runInNewContext('["X-API-Key"]');
+  expect(Array.isArray(sensitive)).toBe(true);
+  expect(sensitive instanceof Array).toBe(false);
+  const received = await redirectedHeaders({'X-API-Key': 'fixture', 'X-Public': 'kept'}, sensitive);
+  expect(receivedAtSource['x-api-key']).toBe('fixture');
+  expect(received['x-api-key']).toBeUndefined();
   expect(received['x-public']).toBe('kept');
 });
