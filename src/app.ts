@@ -24,9 +24,11 @@ import { sessionActivity } from "(src)/controllers/sessionActivity";
 import { readingRouter } from "(src)/controllers/reading";
 import { usersRouter } from "(src)/controllers/users";
 import { catalogueSearchRouter } from "(src)/controllers/catalogueSearch";
+import { loginChallengeConfig, loginChallengeProtection } from "(src)/middlewares/loginChallenge";
 
 export async function bootstrap(): Promise<{ app: express.Express; sessionParser: any }> {
 	const logger = new Logger("App");
+	const loginChallenge = loginChallengeProtection(loginChallengeConfig());
 
 	const pgStore = pgSession(session);
 	const app = express();
@@ -136,7 +138,8 @@ export async function bootstrap(): Promise<{ app: express.Express; sessionParser
 		})
 	});
 
-	app.post("/api/login", loginLimiter, login);
+	app.get("/api/login-challenge", loginChallenge.configuration);
+	app.post("/api/login", loginLimiter, loginChallenge.verify, login);
 	app.post("/api/logout", logout);
 	app.get("/api/me", currentUser);
 	app.use("/api/catalogue/search", catalogueSearchRouter());
