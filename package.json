@@ -6,13 +6,13 @@
 		"test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
 		"start": "npm run serve",
 		"serve": "node dist/server.js",
-		"debug": "nodemon --inspect-brk=0.0.0.0:9229 dist/server.js",
+		"debug": "node --watch --inspect-brk=0.0.0.0:9229 dist/server.js",
 		"debug-2": "npm run build && npm run watch-debug",
 		"watch-debug": "concurrently -k -p \"[{name}]\" -n \"TypeScript,Node\" -c \"cyan.bold,green.bold\" \"npm run watch-ts\" \"npm run serve-debug\"",
-		"watch-node": "nodemon dist/server.js",
+		"watch-node": "node --watch dist/server.js",
 		"watch": "concurrently -k -p \"[{name}]\" -n \"TypeScript,Node\" -c \"cyan.bold,green.bold\" \"npm run watch-ts\" \"npm run watch-node\"",
 		"watch-ts": "tsc -w",
-		"serve-debug": "nodemon --inspect dist/server.js",
+		"serve-debug": "node --watch --inspect dist/server.js",
 		"build": "npm run build-ts && npm run lint && npm run copy-static-assets && npm run 7z-perm",
 		"copy-static-assets": "ts-node copyStaticAssets.ts",
 		"build-ts": "tsc",
@@ -26,6 +26,10 @@
 	"license": "AGPL-3.0",
 	"engines": {
 		"node": ">=24.15.0 <25"
+	},
+	"overrides": {
+		"glob": "14.0.9",
+		"test-exclude": {"minimatch": "11.0.12"}
 	},
 	"dependencies": {
 		"@dr.pogodin/csurf": "^1.18.2",
@@ -85,7 +89,6 @@
 		"eslint-plugin-jsdoc": "^64.5.4",
 		"eslint-plugin-no-null": "^1.0.2",
 		"jest": "^30.5.2",
-		"nodemon": "^3.0.1",
 		"ts-jest": "^29.4.15",
 		"ts-node": "^10.9.1",
 		"typescript": "~5.9.3"
