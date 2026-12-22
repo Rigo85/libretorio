@@ -21,6 +21,58 @@ export function historyCursor(before: unknown, after: unknown): {at: string; id:
 		throw new ReadingError(400, "INVALID_CURSOR");
 	}
 }
+type Cursor = {at: string; id: string};
+const edge = (row: any): Cursor => ({at: row.cursor_at, id: row.id});
+const encode = (value: Cursor) => Buffer.from(JSON.stringify(value)).toString("base64url");
+
+async function availabilityOf(row: any, source: ReadingSource) {
+	if (!row.live_id || row.live_item.name !== row.snapshot.name || row.live_item.parentPath !== row.snapshot.parentPath) return "missing";
+	try {
+		await source.resolve(row.live_item);
+		return "available";
+	} catch (error) {
+		if (!(error instanceof ReadingError)) throw error;
+		return "unavailable";
+	}
+}
+
+export async function historyPage(repository: ReadingRepository, source: ReadingSource,
+	options: {user: string; mode: string; filter: string; kind: string; cursor?: Cursor; after: boolean; availableOnly: boolean},
+	cancelled: () => boolean) {
+	const {user, mode, filter, kind, cursor, after, availableOnly} = options;
+	// A matching catalogue path can still be inaccessible. Only visible rows count toward either cursor.
+	const collect = async (start: Cursor | undefined, ascending: boolean, limit: number) => {
+		const rows = [];
+		let boundary = start;
+		// Fail explicitly instead of scanning an entire history when a mount goes offline.
+		for (let batch = 0; batch < 5; batch++) {
+			const found = await repository.list(user, mode, filter, boundary, kind, ascending, availableOnly);
+			for (const row of found) {
+				if (cancelled()) throw new ReadingError(503, "HISTORY_CANCELLED");
+				if (!availableOnly && rows.length === limit) return {rows, more: true};
+				const availability = await availabilityOf(row, source);
+				if (availableOnly && availability !== "available") continue;
+				if (rows.length === limit) return {rows, more: true};
+				rows.push({...row, availability});
+			}
+			if (found.length < 21) return {rows, more: false};
+			boundary = edge(found[found.length - 1]);
+		}
+		throw new ReadingError(503, "HISTORY_UNAVAILABLE");
+	};
+	const {rows, more} = await collect(cursor, after, 20);
+	if (after) rows.reverse();
+	const first = rows[0], last = rows[rows.length - 1];
+	const hasOpposite = async (row: any) => availableOnly
+		? (await collect(edge(row), !after, 0)).more
+		: repository.hasHistory(user, mode, filter, edge(row), kind, !after);
+	const newer = after ? more : !!first && !!cursor && await hasOpposite(first);
+	const older = after ? !!last && await hasOpposite(last) : more;
+	const items = rows.map(row => ({id: row.id, archiveId: row.original_archive_id,
+		snapshot: row.availability === "available" ? snapshot(row.live_item) : row.snapshot,
+		lastVisitedAt: row.last_visited_at, visits: row.visits, progress: row.progress, availability: row.availability}));
+	return {items, next: older ? encode(edge(last)) : null, previous: newer ? encode(edge(first)) : null, paginationVersion: 2};
+}
 function identifier(value: unknown): number {
 	const id = Number(value); if (!Number.isSafeInteger(id) || id <= 0) throw new ReadingError(400, "INVALID_ID"); return id;
 }
@@ -82,28 +134,10 @@ export function readingRouter(): Router {
 		const kind = req.query.kind ?? "";
 		if (typeof kind !== "string" || !["", "FILE", "EPUB", "AUDIOBOOK", "COMIC-MANGA", "NONE"].includes(kind)) throw new ReadingError(400, "INVALID_MATERIAL_KIND");
 		const cursor = historyCursor(req.query.before, req.query.after), after = req.query.after !== undefined;
-		const found = await repository.list(req.session.userId, mode, filter, cursor, kind, after), more = found.length > 20;
-		const rows = found.slice(0, 20); if (after) rows.reverse();
-		const edge = (row: any) => ({at: row.cursor_at as string, id: row.id as string});
-		const encode = (value: {at: string; id: string}) => Buffer.from(JSON.stringify(value)).toString("base64url");
-		const first = rows[0], last = rows[rows.length - 1];
-		const newer = after ? more : !!first && !!cursor && await repository.hasHistory(req.session.userId, mode, filter, edge(first), kind, true);
-		const older = after ? !!last && await repository.hasHistory(req.session.userId, mode, filter, edge(last), kind, false) : more;
-		const items = [];
-		for (const row of rows) {
-			let availability = row.live_id ? "available" : "missing";
-			if (row.live_id && (row.live_item.name !== row.snapshot.name || row.live_item.parentPath !== row.snapshot.parentPath)) availability = "missing";
-			if (availability === "available") {
-				try {
-					await source.resolve(row.live_item);
-				} catch (error) {
-					if (!(error instanceof ReadingError)) throw error; availability = "unavailable";
-				}
-			}
-			items.push({id: row.id, archiveId: row.original_archive_id, snapshot: availability === "available" ? snapshot(row.live_item) : row.snapshot,
-				lastVisitedAt: row.last_visited_at, visits: row.visits, progress: row.progress, availability});
-		}
-		res.json({items, next: older ? encode(edge(last)) : null, previous: newer ? encode(edge(first)) : null, paginationVersion: 2});
+		const available = req.query.available ?? "0";
+		if (available !== "0" && available !== "1") throw new ReadingError(400, "INVALID_AVAILABILITY");
+		res.json(await historyPage(repository, source, {user: req.session.userId, mode, filter, kind, cursor, after,
+			availableOnly: available === "1"}, () => res.destroyed));
 	}));
 	router.get("/items/:id", handle(async (req, res) => {
 		const item = await source.item(identifier(req.params.id)); await source.resolve(item);

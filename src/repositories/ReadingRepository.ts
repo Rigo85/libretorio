@@ -71,20 +71,22 @@ export class ReadingRepository {
 			return rows[0];
 		});
 	}
-	private historyFilter(after: boolean): string {
+	private historyFilter(after: boolean, availableOnly = false): string {
+		const samePath = "a.name=h.snapshot->>'name' AND a.\"parentPath\"=h.snapshot->>'parentPath'";
 		return `FROM reading_history h LEFT JOIN archive a ON a.id=h.archive_id
             WHERE h.user_id=$1 AND ($2='recent' OR EXISTS(SELECT 1 FROM reading_progress p WHERE p.history_id=h.id))
             AND ($3='' OR EXISTS(SELECT 1 FROM reading_progress p WHERE p.history_id=h.id AND p.representation=$3))
-            AND ($6='' OR COALESCE(CASE WHEN a.name=h.snapshot->>'name' AND a."parentPath"=h.snapshot->>'parentPath'
+            ${availableOnly ? `AND (${samePath})` : ""}
+            AND ($6='' OR COALESCE(CASE WHEN ${samePath}
                 THEN a."fileKind"::text ELSE h.snapshot->>'fileKind' END,'NONE')=$6)
             AND ($4::timestamptz IS NULL OR (h.last_visited_at,h.id)${after ? ">" : "<"}($4::timestamptz,$5::uuid))`;
 	}
-	async list(user: string, mode: string, rep: string, cursor?: {at: string; id: string}, kind = "", after = false): Promise<any[]> {
+	async list(user: string, mode: string, rep: string, cursor?: {at: string; id: string}, kind = "", after = false, availableOnly = false): Promise<any[]> {
 		const order = after ? "ASC" : "DESC";
 		const {rows} = await this.pool.query(`SELECT h.*,h.last_visited_at::text AS cursor_at,a.id AS live_id,to_jsonb(a) AS live_item,
             COALESCE((SELECT jsonb_agg(jsonb_build_object('representation',p.representation,'position',p.position,'updatedAt',p.updated_at)
                 ORDER BY p.updated_at DESC) FROM reading_progress p WHERE p.history_id=h.id),'[]') AS progress
-            ${this.historyFilter(after)} ORDER BY h.last_visited_at ${order},h.id ${order} LIMIT 21`,
+            ${this.historyFilter(after, availableOnly)} ORDER BY h.last_visited_at ${order},h.id ${order} LIMIT 21`,
 		[user, mode, rep, cursor?.at ?? null, cursor?.id ?? null, kind]);
 		return rows;
 	}
